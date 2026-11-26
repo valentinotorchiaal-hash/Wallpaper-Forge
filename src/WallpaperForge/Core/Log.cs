@@ -44,6 +44,13 @@ public static class AppPaths
     public static string SettingsFile => Path.Combine(Roaming, "settings.json");
     public static string WebViewData => Path.Combine(LocalData, "WebView2");
     public static string SceneCache => Path.Combine(LocalData, "scene-cache");
+    /// <summary>
+    /// Fotos de cada wallpaper que quedan como fondo de Windows (una por monitor): Documentos\Wallpaper Forge\fondo-de-windows.
+    /// No van en AppData a propósito: si la app se abre desde un programa empaquetado (p. ej. una terminal de Claude
+    /// Code), Windows le redirige AppData a una copia privada y el Explorador no encontraría la imagen.
+    /// </summary>
+    public static string StaticWallpaperDir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Wallpaper Forge", "fondo-de-windows");
 
     /// <summary>Biblioteca propia: Documentos\Wallpaper Forge\wallpapers.</summary>
     public static string DefaultLibrary => Path.Combine(

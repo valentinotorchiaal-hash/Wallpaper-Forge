@@ -128,6 +128,7 @@ public sealed class WallpaperManager : IDisposable
         {
             if (window != null) DisposeWindow(window);
             window = new WallpaperWindow(monitor);
+            window.Loaded += OnWindowLoaded;
             await window.InitializeAsync(_desktop);
             _windows[monitorId] = window;
         }
@@ -176,7 +177,9 @@ public sealed class WallpaperManager : IDisposable
         if (_windows.Remove(monitorId, out var w)) DisposeWindow(w);
         Settings.Assignments.Remove(monitorId);
         SettingsStore.Save(Settings);
-        if (_windows.Count == 0 && !_desktop.IsLayeredShellView) DesktopHost.RefreshStaticWallpaper();
+        // En Windows anterior a 24H2 hay que pedirle a Windows que vuelva a dibujar su fondo.
+        // En el monitor que se liberó queda la última foto que se sacó (el fondo de Windows no se cambia acá).
+        if (_windows.Count == 0 && !_desktop.IsLayeredShellView) RepaintStaticWallpaper();
         StateChanged?.Invoke();
     }
 
@@ -186,7 +189,11 @@ public sealed class WallpaperManager : IDisposable
         PropertyValues.Set(Settings, project, key, value);
         SettingsStore.Save(Settings);
         var changed = PropertyValues.BuildUserProperties(project, Settings, new[] { key });
-        foreach (var w in WindowsShowing(project)) await w.ApplyUserPropertiesAsync(changed);
+        foreach (var w in WindowsShowing(project).ToList())
+        {
+            await w.ApplyUserPropertiesAsync(changed);
+            ScheduleSnapshot(w.Monitor.Id);
+        }
     }
 
     public async Task ResetPropertiesAsync(WallpaperProject project)
@@ -194,14 +201,22 @@ public sealed class WallpaperManager : IDisposable
         PropertyValues.Reset(Settings, project);
         SettingsStore.Save(Settings);
         var all = PropertyValues.BuildUserProperties(project, Settings);
-        foreach (var w in WindowsShowing(project)) await w.ApplyUserPropertiesAsync(all);
+        foreach (var w in WindowsShowing(project).ToList())
+        {
+            await w.ApplyUserPropertiesAsync(all);
+            ScheduleSnapshot(w.Monitor.Id);
+        }
     }
 
     public async Task SetPlaybackAsync(WallpaperProject project, PlaybackOptions o)
     {
         Settings.Playback[project.Location] = o;
         SettingsStore.Save(Settings);
-        foreach (var w in WindowsShowing(project)) await w.ApplyPlaybackAsync(o);
+        foreach (var w in WindowsShowing(project).ToList())
+        {
+            await w.ApplyPlaybackAsync(o);
+            ScheduleSnapshot(w.Monitor.Id); // p. ej. cambió "rellenar" por "ajustar"
+        }
     }
 
     /// <summary>Recarga el wallpaper (necesario p. ej. cuando cambia una carpeta de una propiedad "directory").</summary>
@@ -257,6 +272,9 @@ public sealed class WallpaperManager : IDisposable
     private async Task UpdatePauseStatesAsync()
     {
         foreach (var (id, w) in _windows.ToList()) await w.SetPausedAsync(ShouldPause(id));
+        // Monitores que estaban en pausa cuando tocaba sacarles la foto: ahora que se ven, se saca.
+        foreach (var id in _snapshotWaiting.ToList())
+            if (_windows.ContainsKey(id) && !ShouldPause(id)) ScheduleSnapshot(id, 1500);
     }
 
     private static void DisposeWindow(WallpaperWindow w)
@@ -368,8 +386,10 @@ public sealed class WallpaperManager : IDisposable
                 }
                 else
                 {
+                    var resized = _windows[id].Monitor.Bounds.Size != m.Bounds.Size;
                     _windows[id].Reattach(_desktop);
                     _windows[id].UpdateMonitor(m, _desktop);
+                    if (resized) ScheduleSnapshot(id); // otra resolución: la foto vieja ya no coincide
                 }
             }
 
@@ -425,6 +445,149 @@ public sealed class WallpaperManager : IDisposable
         catch { return false; }
     }
 
+    // ---------- Foto del wallpaper como fondo de Windows ----------
+    //
+    // Cada vez que se pone o cambia un wallpaper se le saca una foto y se la deja como fondo de Windows de ese
+    // monitor (ver StaticWallpaper). Se hace enseguida y no sólo al salir porque a la app la pueden cerrar a la
+    // fuerza (el modo grabación, el instalador), y en ese caso no llega a hacer nada al cerrarse.
+
+    /// <summary>Espera desde que termina de cargar hasta la foto: que el video arranque y la escena se dibuje.</summary>
+    private const int SnapshotDelayMs = 3000;
+    private readonly HashSet<string> _snapshotDue = new();
+    /// <summary>Monitores que estaban en pausa (tapados) cuando tocaba la foto: se saca cuando vuelven a verse.</summary>
+    private readonly HashSet<string> _snapshotWaiting = new();
+    /// <summary>Veces que la foto salió toda negra (el video todavía no tenía imagen).</summary>
+    private readonly Dictionary<string, int> _snapshotBlankTries = new();
+    /// <summary>Monitor → última foto que se puso como fondo de Windows en esta sesión.</summary>
+    private readonly Dictionary<string, string> _snapshotPaths = new();
+    private readonly SemaphoreSlim _snapshotGate = new(1, 1);
+    private CancellationTokenSource? _snapshotTimer;
+
+    private void OnWindowLoaded(WallpaperWindow w)
+    {
+        _snapshotBlankTries.Remove(w.Monitor.Id);
+        ScheduleSnapshot(w.Monitor.Id);
+    }
+
+    /// <summary>Vuelve a sacar la foto de todos los monitores (p. ej. al activar la opción).</summary>
+    public void RefreshSnapshots()
+    {
+        foreach (var id in _windows.Keys.ToList()) ScheduleSnapshot(id, 500);
+    }
+
+    /// <summary>Pide la foto de un monitor. Si llegan varios pedidos seguidos (dos monitores, un control deslizante), se hace una sola vez.</summary>
+    private void ScheduleSnapshot(string monitorId, int delayMs = SnapshotDelayMs)
+    {
+        if (!Settings.SnapshotToWindowsWallpaper || Program.IsExiting) return;
+        _snapshotDue.Add(monitorId);
+        _snapshotTimer?.Cancel();
+        var cts = _snapshotTimer = new CancellationTokenSource();
+        _ = SnapshotLaterAsync(delayMs, cts.Token);
+    }
+
+    private async Task SnapshotLaterAsync(int delayMs, CancellationToken ct)
+    {
+        try { await Task.Delay(delayMs, ct); }
+        catch (OperationCanceledException) { return; }
+        if (Program.IsExiting) return;
+        var ids = _snapshotDue.ToList();
+        _snapshotDue.Clear();
+        try { await SnapshotAsync(ids, finalPass: false); }
+        catch (Exception ex) { Log.Error("No se pudo dejar la foto del fondo en Windows", ex); }
+    }
+
+    /// <summary>Saca la foto de cada monitor pedido y la pone como fondo de Windows. Devuelve los monitores que quedaron con foto nueva.</summary>
+    private async Task<HashSet<string>> SnapshotAsync(IEnumerable<string> ids, bool finalPass)
+    {
+        var applied = new HashSet<string>();
+        await _snapshotGate.WaitAsync();
+        try
+        {
+            var items = new List<StaticWallpaper.Snapshot>();
+            foreach (var id in ids)
+            {
+                if (!_windows.TryGetValue(id, out var w) || !w.IsAlive || w.Project == null) continue;
+                if (ShouldPause(id)) { _snapshotWaiting.Add(id); continue; }
+                var png = await w.CaptureAsync();
+                if (png == null) { _snapshotWaiting.Add(id); continue; }
+
+                // A la tercera foto negra se acepta: puede ser un fondo negro de verdad.
+                int tries = _snapshotBlankTries.GetValueOrDefault(id);
+                bool acceptBlank = finalPass || tries >= 2;
+                string? path;
+                try { path = await Task.Run(() => StaticWallpaper.Save(id, png, acceptBlank)); }
+                catch (Exception ex) { Log.Warn($"No se pudo guardar la foto del fondo de {id}: {ex.Message}"); continue; }
+                if (path == null)
+                {
+                    _snapshotBlankTries[id] = tries + 1;
+                    Log.Info($"La foto del fondo de {id} salió negra; se vuelve a intentar");
+                    ScheduleSnapshot(id);
+                    continue;
+                }
+                _snapshotBlankTries.Remove(id);
+                _snapshotWaiting.Remove(id);
+                items.Add(new StaticWallpaper.Snapshot(w.Monitor, path));
+            }
+            if (items.Count == 0) return applied;
+
+            await StaticWallpaper.ApplyAsync(items);
+            foreach (var s in items)
+            {
+                _snapshotPaths[s.Monitor.Id] = s.Path;
+                applied.Add(s.Monitor.Id);
+            }
+            if (!finalPass) await StaticWallpaper.CleanupAsync(_snapshotPaths.Values.ToList());
+        }
+        finally { _snapshotGate.Release(); }
+        return applied;
+    }
+
+    /// <summary>Le pide a Windows que vuelva a dibujar su fondo (al quedar sin wallpapers o al salir).</summary>
+    private void RepaintStaticWallpaper()
+    {
+        if (!Settings.SnapshotToWindowsWallpaper)
+        {
+            DesktopHost.RefreshStaticWallpaper();
+            return;
+        }
+        // Con la opción activa no se usa SPI_SETDESKWALLPAPER: puede pisar la foto de cada monitor con una sola
+        // imagen. Volver a poner las fotos ya hace que Windows redibuje.
+        var known = KnownSnapshots();
+        if (known.Count > 0) _ = StaticWallpaper.ApplyAsync(known);
+    }
+
+    private List<StaticWallpaper.Snapshot> KnownSnapshots(IReadOnlySet<string>? except = null)
+        => _snapshotPaths
+            .Where(kv => (except == null || !except.Contains(kv.Key)) && File.Exists(kv.Value))
+            .Select(kv => (monitor: CurrentMonitors.FirstOrDefault(m => m.Id == kv.Key), path: kv.Value))
+            .Where(x => x.monitor != null)
+            .Select(x => new StaticWallpaper.Snapshot(x.monitor!, x.path))
+            .ToList();
+
+    /// <summary>
+    /// Antes de salir (desde "Salir" de la bandeja): foto nueva de cada monitor que se ve (el cuadro de este momento)
+    /// y, para los que están en pausa, se vuelve a poner la última foto. Espera como mucho 5 s.
+    /// </summary>
+    public async Task PrepareExitAsync()
+    {
+        if (!Settings.SnapshotToWindowsWallpaper || _windows.Count == 0) return;
+        _snapshotTimer?.Cancel();
+        try
+        {
+            var exitWork = ExitSnapshotsAsync();
+            if (await Task.WhenAny(exitWork, Task.Delay(5000)) != exitWork)
+                Log.Warn("La foto del fondo al salir tardó demasiado; se sale igual");
+        }
+        catch (Exception ex) { Log.Warn("Foto del fondo al salir: " + ex.Message); }
+    }
+
+    private async Task ExitSnapshotsAsync()
+    {
+        var applied = await SnapshotAsync(_windows.Keys.ToList(), finalPass: true);
+        var rest = KnownSnapshots(applied);
+        if (rest.Count > 0) await StaticWallpaper.ApplyAsync(rest);
+    }
+
     public void Dispose()
     {
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
@@ -433,8 +596,10 @@ public sealed class WallpaperManager : IDisposable
         _healthTimer.Stop();
         _healthTimer.Dispose();
         _watcher.Dispose();
+        _snapshotTimer?.Cancel();
         foreach (var w in _windows.Values) DisposeWindow(w);
         _windows.Clear();
-        DesktopHost.RefreshStaticWallpaper();
+        // Sin la foto, se le pide a Windows que vuelva a dibujar su fondo. Con la foto ya se hizo en PrepareExitAsync.
+        if (!Settings.SnapshotToWindowsWallpaper) DesktopHost.RefreshStaticWallpaper();
     }
 }

@@ -3,7 +3,7 @@
 Fondos de pantalla animados para Windows 11: **video**, **web (HTML/JS)** y **escenas**,
 compatible con los wallpapers que ya tenés descargados de Wallpaper Engine.
 
-> Estado: **v0.4.** La v0.1 se ejecutó sin errores en Windows 11. En cada cambio, GitHub Actions compila,
+> Estado: **v0.5.** La v0.1 se ejecutó sin errores en Windows 11. En cada cambio, GitHub Actions compila,
 > corre los tests y ejecuta un autodiagnóstico en una máquina Windows (`--selftest`).
 
 ## Instalar (recomendado)
@@ -46,6 +46,7 @@ Para actualizar después de un `git pull`, se corre el mismo script.
 | Pasar a Forge los wallpapers que Wallpaper Engine tenía en cada monitor | ✅ (mejor esfuerzo) |
 | Pausa con batería, al bloquear la sesión, y límite de FPS en escenas | ✅ |
 | Recuperación automática: Explorer reiniciado, salida de suspensión, caída del proceso del wallpaper | ✅ |
+| Foto del fondo como fondo de Windows: si la app se cierra (aunque sea a la fuerza), cada monitor muestra una imagen fija del mismo wallpaper y no un fondo viejo de otro programa | ✅ |
 | Reacción al audio, interacción con el mouse, wallpapers de aplicación (.exe) | ❌ próximas etapas |
 | Compartir online / Steam Workshop propio | ❌ próximas etapas |
 
@@ -113,6 +114,8 @@ src/WallpaperForge/
   Core/
     DesktopHost.cs         incrusta ventanas detrás de los íconos (WorkerW; variante 24H2 con Progman)
     OtherWallpaperApps.cs  detecta/cierra/desactiva Wallpaper Engine y Lively (con un solo aviso de UAC)
+    StaticWallpaper.cs     foto de cada wallpaper como fondo de Windows de su monitor (IDesktopWallpaper)
+    StaticWallpaperFiles.cs  nombres y limpieza de esas fotos (testeado)
     AutostartMatcher.cs    reglas de detección (sin dependencias de Windows, testeadas)
     WallpaperEngineMigration.cs  lee qué wallpaper tenía Wallpaper Engine en cada monitor
     SelfTest.cs            autodiagnóstico --selftest
@@ -150,6 +153,19 @@ hardware, soporta H.264, VP9 y AV1 (HEVC sólo si Windows tiene la extensión HE
 para todo. Pausar un monitor suspende su WebView2, así que no consume CPU ni GPU mientras está tapado.
 Si más adelante hace falta (formatos raros, menor consumo de RAM), se puede agregar libmpv como reproductor alternativo.
 
+### Foto del fondo como fondo de Windows
+
+El fondo animado es una ventana de la app puesta detrás de los íconos. Cuando la app se cierra, esa ventana
+desaparece y se ve el fondo propio de Windows, que puede ser uno viejo de otro programa (Lively, por ejemplo, deja
+como fondo de Windows una captura de su último wallpaper). Por eso, cada vez que se pone o cambia un wallpaper
+(y al salir desde la bandeja), Wallpaper Forge le saca una foto a cada monitor y la deja como fondo de Windows de
+ese monitor. Se hace enseguida y no sólo al salir porque a la app la pueden cerrar a la fuerza y en ese caso no
+llega a hacer nada. Sólo se cambia la imagen de cada monitor: la posición y el resto de la configuración de
+Windows quedan como estaban. Se apaga en Configuración → Inicio.
+
+Las fotos van a Documentos y no a AppData porque, si la app se abre desde un programa empaquetado (una terminal de
+la Microsoft Store, Claude Code), Windows le redirige AppData a una copia privada que el Explorador no ve.
+
 ### Archivos de datos
 
 | Qué | Dónde |
@@ -157,6 +173,7 @@ Si más adelante hace falta (formatos raros, menor consumo de RAM), se puede agr
 | Configuración | `%APPDATA%\WallpaperForge\settings.json` |
 | Logs (7 días) | `%LOCALAPPDATA%\WallpaperForge\logs` |
 | Caché de escenas convertidas | `%LOCALAPPDATA%\WallpaperForge\scene-cache` |
+| Fotos del fondo para Windows (la última de cada monitor) | `Documentos\Wallpaper Forge\fondo-de-windows` |
 | Biblioteca propia | `Documentos\Wallpaper Forge\wallpapers` |
 
 ## Cómo se organiza la biblioteca
@@ -174,7 +191,7 @@ Los wallpapers de ejemplo que trae Wallpaper Engine (`projects\defaultprojects`)
 
 1. Que el wallpaper aparezca **detrás de los íconos** del escritorio (y no encima ni oculto).
 2. Con dos monitores: un juego en pantalla completa en uno debe pausar sólo ese monitor.
-3. Que al salir de la app vuelva el fondo normal de Windows.
+3. Que al salir de la app (o si se cierra a la fuerza) quede en cada monitor una foto del mismo wallpaper.
 4. Reiniciar `explorer.exe` desde el Administrador de tareas: el wallpaper debe volver solo.
 5. Si algo falla: el log está en `%LOCALAPPDATA%\WallpaperForge\logs`.
 

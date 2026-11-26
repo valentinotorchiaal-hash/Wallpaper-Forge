@@ -25,6 +25,9 @@ public sealed class WallpaperWindow : Form
     public WallpaperProject? Project { get; private set; }
     public bool IsPausedByWatcher => _paused;
 
+    /// <summary>Terminó de cargar un wallpaper (con eso se programa su foto para el fondo de Windows).</summary>
+    public event Action<WallpaperWindow>? Loaded;
+
     /// <summary>La ventana y su WebView2 siguen existiendo (Explorer puede destruirlas al reiniciarse).</summary>
     public bool IsAlive => !IsDisposed && IsHandleCreated && Native.IsWindow(Handle) && _controller != null;
 
@@ -89,9 +92,10 @@ public sealed class WallpaperWindow : Form
             }
         };
         // Si el monitor está en pausa, se vuelve a suspender cuando termina de cargar.
-        core.NavigationCompleted += (_, _) =>
+        core.NavigationCompleted += (_, e) =>
         {
             if (_paused) _ = SetPausedAsync(true, force: true);
+            if (e.IsSuccess && Project != null) Loaded?.Invoke(this);
         };
         core.ProcessFailed += OnProcessFailed;
 
@@ -327,6 +331,28 @@ public sealed class WallpaperWindow : Form
     }
 
     public bool IsSuspended => _controller?.CoreWebView2.IsSuspended == true;
+
+    /// <summary>
+    /// Foto (PNG, del tamaño del monitor) de lo que muestra ahora el wallpaper, para dejarla como fondo de Windows.
+    /// null si no se puede: en pausa (el WebView2 está suspendido), sin wallpaper cargado o si falla la captura.
+    /// </summary>
+    public async Task<byte[]?> CaptureAsync()
+    {
+        if (_controller == null || Project == null || _paused || _appliedPaused) return null;
+        var core = _controller.CoreWebView2;
+        if (core.IsSuspended || !_controller.IsVisible) return null;
+        try
+        {
+            using var ms = new MemoryStream();
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+            return ms.Length > 0 ? ms.ToArray() : null;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"No se pudo sacar la foto del monitor {Monitor.Id}: {ex.Message}");
+            return null;
+        }
+    }
 
     /// <summary>Evalúa JavaScript y devuelve el resultado como JSON (o null si falla).</summary>
     public async Task<string?> EvalAsync(string script)

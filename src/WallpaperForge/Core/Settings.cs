@@ -65,6 +65,12 @@ public sealed class AppSettings
     /// <summary>Pausar todos los wallpapers cuando la PC funciona con batería.</summary>
     public bool PauseOnBattery { get; set; } = true;
 
+    /// <summary>
+    /// Dejar una foto de cada wallpaper como fondo de Windows de su monitor. Así, si Wallpaper Forge se cierra
+    /// (o lo cierran a la fuerza), el escritorio muestra el mismo fondo y no uno viejo de otro programa.
+    /// </summary>
+    public bool SnapshotToWindowsWallpaper { get; set; } = true;
+
     /// <summary>Se completó la configuración del primer inicio (arranque con Windows, otros programas).</summary>
     public bool FirstRunCompleted { get; set; }
 

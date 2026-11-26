@@ -134,8 +134,14 @@ public sealed class TrayApp : ApplicationContext
         _muteItem.Checked = _manager.Settings.Muted;
     }
 
-    private void Exit()
+    private bool _exitStarted;
+
+    private async void Exit()
     {
+        if (_exitStarted) return;
+        _exitStarted = true;
+        // Antes de cerrar las ventanas: la foto de este momento queda como fondo de Windows.
+        await _manager.PrepareExitAsync();
         Program.IsExiting = true;
         _tray.Visible = false;
         _main?.Close();

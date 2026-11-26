@@ -88,6 +88,19 @@ public static class SelfTest
             var title = await WaitForAsync(window, "document.title", v => v.Contains("speed:7"), TimeSpan.FromSeconds(20));
             Add("API web: applyUserProperties inicial", title?.Contains("speed:7") == true, title ?? "sin respuesta");
 
+            // Foto para el fondo de Windows (sólo se saca: el fondo de Windows no se cambia en el autodiagnóstico).
+            var png = await window.CaptureAsync();
+            if (png == null) Add("foto del wallpaper (fondo de Windows)", false, "la captura volvió vacía");
+            else
+            {
+                using var shot = new Bitmap(new MemoryStream(png));
+                var c = shot.GetPixel(shot.Width / 2, shot.Height / 2);
+                bool sizeOk = shot.Width == primary.Bounds.Width && shot.Height == primary.Bounds.Height;
+                bool colorOk = Math.Abs(c.R - 0x11) < 8 && Math.Abs(c.G - 0x22) < 8 && Math.Abs(c.B - 0x33) < 8;
+                Add("foto del wallpaper (fondo de Windows)", sizeOk && colorOk,
+                    $"{shot.Width}x{shot.Height} (monitor {primary.Bounds.Width}x{primary.Bounds.Height}), centro #{c.R:X2}{c.G:X2}{c.B:X2}");
+            }
+
             await window.ApplyUserPropertiesAsync(new JsonObject { ["speed"] = new JsonObject { ["type"] = "slider", ["value"] = 3 } });
             title = await WaitForAsync(window, "document.title", v => v.Contains("speed:3"), TimeSpan.FromSeconds(5));
             Add("API web: cambio de propiedad en vivo", title?.Contains("speed:3") == true, title ?? "sin respuesta");
@@ -145,6 +158,65 @@ public static class SelfTest
             };
             File.WriteAllText(outputPath, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
             return checks.Count > 0 && checks.All(c => c.Ok) ? 0 : 1;
+        }
+    }
+
+    /// <summary>
+    /// WallpaperForge.exe --snapshot-test &lt;wallpaper (carpeta o archivo)&gt; &lt;salida.jpg&gt;
+    /// Carga ese wallpaper en el monitor principal, le saca la foto como para el fondo de Windows y la guarda en
+    /// salida.jpg. No toca la configuración ni el fondo de Windows. Sirve para ver cómo sale la foto de un video o una escena.
+    /// Código de salida 0 = foto con imagen; 2 = salió toda negra; 1 = error.
+    /// </summary>
+    public static async Task<int> RunSnapshotTestAsync(string wallpaper, string output)
+    {
+        WallpaperWindow? window = null;
+        try
+        {
+            var primary = Monitors.GetAll().First(m => m.IsPrimary);
+            var desktop = new DesktopHost();
+            desktop.Initialize();
+            var project = WallpaperProject.Load(Path.GetFullPath(wallpaper), WallpaperSource.Local)
+                          ?? throw new FileNotFoundException("No es un wallpaper: " + wallpaper);
+            var settings = new AppSettings { Muted = true };
+            window = new WallpaperWindow(primary);
+            var loaded = new TaskCompletionSource();
+            window.Loaded += _ => loaded.TrySetResult();
+            await window.InitializeAsync(desktop);
+            await window.LoadAsync(project, settings);
+            await Task.WhenAny(loaded.Task, Task.Delay(20000));
+            await Task.Delay(3000); // la misma espera que usa la app antes de la foto
+
+            for (int attempt = 1; attempt <= 3; attempt++)
+            {
+                var png = await window.CaptureAsync();
+                if (png != null)
+                {
+                    var size = StaticWallpaper.SaveTo(output, png, acceptBlank: false);
+                    if (size != null)
+                    {
+                        Log.Info($"snapshot-test: '{project.Title}' ({project.Type}) {size.Value.Width}x{size.Value.Height} → {output} (intento {attempt})");
+                        return 0;
+                    }
+                    if (attempt == 3)
+                    {
+                        StaticWallpaper.SaveTo(output, png, acceptBlank: true);
+                        Log.Warn($"snapshot-test: '{project.Title}' salió toda negra → {output}");
+                        return 2;
+                    }
+                }
+                else Log.Warn($"snapshot-test: captura vacía (intento {attempt})");
+                await Task.Delay(3000);
+            }
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("snapshot-test", ex);
+            return 1;
+        }
+        finally
+        {
+            try { window?.Close(); window?.Dispose(); } catch { }
         }
     }
 

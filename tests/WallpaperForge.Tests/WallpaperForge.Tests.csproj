@@ -22,6 +22,7 @@
     <Compile Include="..\..\src\WallpaperForge\Wallpapers\SteamLocator.cs" Link="Shared\SteamLocator.cs" />
     <Compile Include="..\..\src\WallpaperForge\Core\Settings.cs" Link="Shared\Settings.cs" />
     <Compile Include="..\..\src\WallpaperForge\Core\OtherWallpaperApps.cs" Link="Shared\OtherWallpaperApps.cs" />
+    <Compile Include="..\..\src\WallpaperForge\Core\StaticWallpaperFiles.cs" Link="Shared\StaticWallpaperFiles.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="K4os.Compression.LZ4" Version="1.3.8" />

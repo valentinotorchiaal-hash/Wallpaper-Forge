@@ -24,6 +24,12 @@ internal static class Program
             Environment.Exit(RunSelfTest(selfTestIndex + 1 < args.Length ? args[selfTestIndex + 1] : "selftest-result.json"));
             return;
         }
+        int snapIndex = Array.FindIndex(args, a => a.Equals("--snapshot-test", StringComparison.OrdinalIgnoreCase));
+        if (snapIndex >= 0 && snapIndex + 2 < args.Length)
+        {
+            Environment.Exit(RunWithMessageLoop(() => SelfTest.RunSnapshotTestAsync(args[snapIndex + 1], args[snapIndex + 2])));
+            return;
+        }
         bool fromStartup = args.Contains("--startup", StringComparer.OrdinalIgnoreCase);
 
         Log.Init();
@@ -106,6 +112,10 @@ internal static class Program
 
     /// <summary>Corre el autodiagnóstico con su propio bucle de mensajes (no usa la instancia única ni la configuración).</summary>
     private static int RunSelfTest(string output)
+        => RunWithMessageLoop(() => SelfTest.RunAsync(Path.GetFullPath(output)));
+
+    /// <summary>Corre una prueba con su propio bucle de mensajes (no usa la instancia única ni la configuración).</summary>
+    private static int RunWithMessageLoop(Func<Task<int>> test)
     {
         Log.Init();
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
@@ -120,7 +130,7 @@ internal static class Program
         timeout.Start();
         host.BeginInvoke(async () =>
         {
-            try { code = await SelfTest.RunAsync(Path.GetFullPath(output)); }
+            try { code = await test(); }
             catch (Exception ex) { Log.Error("selftest", ex); }
             finally { ctx.ExitThread(); }
         });

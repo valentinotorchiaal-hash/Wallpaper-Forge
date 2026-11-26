@@ -719,6 +719,8 @@
       el('h3', { text: 'Inicio' }),
       el('div', { class: 'field inline' }, [el('label', { text: 'Iniciar con Windows' }), toggle(s.startWithWindows, function (v) { save({ startWithWindows: v }); })]),
       el('div', { class: 'field inline' }, [el('label', { text: 'Iniciar minimizado en la bandeja' }), toggle(s.startMinimized, function (v) { save({ startMinimized: v }); })]),
+      el('div', { class: 'field inline' }, [el('label', { text: 'Dejar una foto del fondo como fondo de Windows' }), toggle(s.snapshotToWindowsWallpaper !== false, function (v) { save({ snapshotToWindowsWallpaper: v }); })]),
+      el('p', { class: 'muted small', text: 'Si Wallpaper Forge se cierra, el escritorio muestra una foto del mismo fondo en cada monitor (y no uno viejo de otro programa).' }),
       el('h3', { text: 'Biblioteca' }),
       el('p', { class: 'muted small', text: 'Se revisan estas carpetas y sus subcarpetas. Cada video, imagen o GIF suelto es un wallpaper.' }),
       folders,

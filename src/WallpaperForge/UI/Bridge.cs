@@ -270,6 +270,11 @@ public sealed class Bridge
         }
         if (p["startMinimized"] is JsonValue sm) s.StartMinimized = sm.GetValue<bool>();
         if (p["pauseOnBattery"] is JsonValue pb) s.PauseOnBattery = pb.GetValue<bool>();
+        if (p["snapshotToWindowsWallpaper"] is JsonValue sn)
+        {
+            s.SnapshotToWindowsWallpaper = sn.GetValue<bool>();
+            if (s.SnapshotToWindowsWallpaper) _m.RefreshSnapshots();
+        }
         if (p["closeOtherWallpaperApps"] is JsonValue co)
         {
             s.CloseOtherWallpaperApps = co.GetValue<bool>();
@@ -320,6 +325,7 @@ public sealed class Bridge
                 startWithWindows = StartupManager.IsEnabled(),
                 startMinimized = s.StartMinimized,
                 pauseOnBattery = s.PauseOnBattery,
+                snapshotToWindowsWallpaper = s.SnapshotToWindowsWallpaper,
                 closeOtherWallpaperApps = s.CloseOtherWallpaperApps,
                 scanSteamWorkshop = s.ScanSteamWorkshop,
                 includeWallpaperEngineSamples = s.IncludeWallpaperEngineSamples,
