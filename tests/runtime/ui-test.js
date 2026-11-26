@@ -2,7 +2,7 @@ const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path');
 /*
  * Tests de la interfaz en modo demostración: miniaturas estáticas de GIF y video, reproducción al pasar
- * el mouse, vista previa de video en el panel, "Quitar de la biblioteca" y bloqueo del modo demo.
+ * el mouse (en la grilla y en el panel), "Quitar de la biblioteca" y bloqueo del modo demo.
  * Uso: node tests/runtime/ui-test.js <carpeta con anim.gif y clip.webm>
  *   ffmpeg -f lavfi -i testsrc=size=160x90:rate=10 -t 1 anim.gif
  *   ffmpeg -f lavfi -i testsrc=size=320x180:rate=30 -t 3 -c:v libvpx-vp9 clip.webm
@@ -78,7 +78,13 @@ srv.listen(0, async () => {
 
   await videoCard.click();
   await p.waitForSelector('.details .btn.danger');
-  check(await p.$$eval('.details .big-preview video', v => v.length) === 1, 'el panel muestra el video antes de aplicarlo');
+  // Desde la v0.4.1 el panel muestra un cuadro fijo y reproduce el video sólo al pasar el mouse (así la app no se traba).
+  check(await p.$$eval('.details .big-video > img', i => i.length) === 1 &&
+        await p.$$eval('.details .big-preview video', v => v.length) === 0, 'el panel muestra un cuadro fijo del video');
+  await p.hover('.details .big-video'); await p.waitForTimeout(500);
+  check(await p.$$eval('.details .big-video video.live', v => v.length) === 1, 'el panel reproduce el video antes de aplicarlo (al pasar el mouse)');
+  await p.mouse.move(5, 400); await p.waitForTimeout(200);
+  check(await p.$$eval('.details .big-video video.live', v => v.length) === 0, 'al salir del panel el video se descarta');
   p.once('dialog', d => d.accept());
   const before = await p.$$eval('.card', c => c.length);
   await p.click('.details .btn.danger'); await p.waitForTimeout(400);
